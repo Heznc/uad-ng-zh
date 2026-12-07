@@ -9,6 +9,16 @@ Universal Android Debloater Next Generation 的社区汉化版本，基于上游
 - 在 PC 上通过 ADB 管理 Android 设备的预装应用与系统组件：禁用、卸载（仅当前用户）、恢复。
 - 本版在原版基础上做了中文本地化，并关闭了两项会覆盖中文内容的功能（见“与原版的差异”）。
 
+## 界面
+
+应用列表与中文说明：
+
+![应用列表](docs/screenshot-main.png)
+
+设置页：
+
+![设置页](docs/screenshot-settings.png)
+
 ## 汉化范围
 
 | 部分 | 状态 |
