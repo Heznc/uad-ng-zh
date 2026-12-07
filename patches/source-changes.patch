@@ -1,0 +1,908 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -29,5 +29,5 @@
+ 
+ # GUI dependencies
+-iced = { version = "=0.14.0", features = ["advanced"] }
++iced = { version = "=0.14.0", default-features = false, features = ["advanced", "tiny-skia", "thread-pool", "crisp"] }
+ image = "0.25"
+ rfd = "^0.17.1"
+@@ -59,2 +59,3 @@
+ 
+ pedantic = { level = "warn", priority = -1 }
++
+--- a/.cargo\config.toml
++++ b/.cargo\config.toml
+@@ -1,2 +1,2 @@
+-[target.x86_64-pc-windows-msvc]
+-rustflags = ["-C", "target-feature=+crt-static"]
++[target.x86_64-pc-windows-gnu]
++linker = "X:\\build\\wrapbin\\uadlink.exe"
+--- a/crates\uad-core\src\uad_lists.rs
++++ b/crates\uad-core\src\uad_lists.rs
+@@ -78,12 +78,12 @@
+     pub const fn as_str(self) -> &'static str {
+         match self {
+-            Self::All => "All lists",
+-            Self::Aosp => "aosp",
+-            Self::Carrier => "carrier",
+-            Self::Google => "google",
+-            Self::Misc => "misc",
+-            Self::Oem => "oem",
+-            Self::Pending => "pending",
+-            Self::Unlisted => "unlisted",
++            Self::All => "全部清单",
++            Self::Aosp => "AOSP 原生",
++            Self::Carrier => "运营商",
++            Self::Google => "Google",
++            Self::Misc => "其他",
++            Self::Oem => "厂商预装",
++            Self::Pending => "待分类",
++            Self::Unlisted => "未收录",
+         }
+     }
+@@ -121,8 +121,8 @@
+             "{}",
+             match self {
+-                Self::All => "All states",
+-                Self::Enabled => "Enabled",
+-                Self::Uninstalled => "Uninstalled",
+-                Self::Disabled => "Disabled",
++                Self::All => "全部状态",
++                Self::Enabled => "已安装",
++                Self::Uninstalled => "已卸载",
++                Self::Disabled => "已禁用",
+             }
+         )
+@@ -182,9 +182,9 @@
+     pub const fn as_str(self) -> &'static str {
+         match self {
+-            Self::All => "All removals",
+-            Self::Recommended => "Recommended",
+-            Self::Advanced => "Advanced",
+-            Self::Expert => "Expert",
+-            Self::Unsafe => "Unsafe",
++            Self::All => "全部建议",
++            Self::Recommended => "建议移除",
++            Self::Advanced => "进阶",
++            Self::Expert => "专家",
++            Self::Unsafe => "不安全",
+             Self::Unlisted => "Unlisted",
+         }
+--- a/crates\uad-gui\src\gui.rs
++++ b/crates\uad-gui\src\gui.rs
+@@ -99,4 +99,6 @@
+                 font::load(include_bytes!("../../../resources/assets/icons.ttf").as_slice())
+                     .map(Message::FontLoaded),
++                font::load(include_bytes!("../../../resources/assets/cjk.ttf").as_slice())
++                    .map(Message::FontLoaded),
+                 Task::perform(async { initial_load() }, Message::ADBSatisfied),
+                 Task::perform(async { get_devices_list() }, Message::LoadDevices),
+@@ -179,5 +181,5 @@
+                 }
+ 
+-                self.update(Message::AppsAction(AppsMessage::LoadUadList(true)))
++                self.update(Message::AppsAction(AppsMessage::LoadUadList(false)))
+             }
+             Message::AppsPress => {
+@@ -254,5 +256,5 @@
+                                     .selected_device
+                                     .as_ref()
+-                                    .expect("Device should be selected")
++                                    .expect("应先选择设备")
+                                     .user_list
+                                     .iter()
+@@ -283,5 +285,5 @@
+                         self.update_state.uad_list = UadListState::Downloading;
+                         self.apps_view.loading_state = ListLoadingState::DownloadingList;
+-                        self.update(Message::AppsAction(AppsMessage::LoadUadList(true)))
++                        self.update(Message::AppsAction(AppsMessage::LoadUadList(false)))
+                     }
+                     AboutMessage::DoSelfUpdate => {
+@@ -328,5 +330,5 @@
+             #[cfg(feature = "self-update")]
+             Message::NewReleaseDownloaded(res) => {
+-                debug!("{NAME} update has been downloaded!");
++                debug!("{NAME} 更新已下载完成！");
+ 
+                 if let Ok((relaunch_path, cleanup_path)) = res {
+@@ -350,5 +352,5 @@
+                         Ok(_) => {
+                             if let Err(e) = remove_file(cleanup_path) {
+-                                error!("Could not remove temp update file: {e}");
++                                error!("无法删除临时更新文件：{e}");
+                             }
+                             std::process::exit(0)
+@@ -356,11 +358,11 @@
+                         Err(error) => {
+                             if let Err(e) = remove_file(cleanup_path) {
+-                                error!("Could not remove temp update file: {e}");
++                                error!("无法删除临时更新文件：{e}");
+                             }
+-                            error!("Failed to update {NAME}: {error}");
++                            error!("更新 {NAME} 失败：{error}");
+                         }
+                     }
+                 } else {
+-                    error!("Failed to update {NAME}!");
++                    error!("更新 {NAME} 失败！");
+                     #[expect(unused_must_use, reason = "side-effect")]
+                     {
+@@ -383,5 +385,5 @@
+             Message::FontLoaded(result) => {
+                 if let Err(error) = result {
+-                    error!("Couldn't load font: {error:?}");
++                    error!("字体加载失败：{error:?}");
+                 }
+ 
+@@ -457,5 +459,5 @@
+                 #[cfg(target_os = "linux")]
+                 default_font: iced::Font {
+-                    family: iced::font::Family::Name("Adwaita Sans"),
++                    family: iced::font::Family::Name(if cfg!(target_os = "windows") { "Noto Sans SC" } else { "Adwaita Sans" }),
+                     ..Default::default()
+                 },
+@@ -476,2 +478,5 @@
+     }
+ }
++
++
++
+--- a/crates\uad-gui\src\helpers.rs
++++ b/crates\uad-gui\src\helpers.rs
+@@ -16,5 +16,5 @@
+ pub async fn open_folder() -> Result<std::path::PathBuf, uad_core::utils::Error> {
+     rfd::AsyncFileDialog::new()
+-        .set_title("Choose a backup location")
++        .set_title("选择备份位置")
+         .pick_folder()
+         .await
+--- a/crates\uad-gui\src\main.rs
++++ b/crates\uad-gui\src\main.rs
+@@ -13,5 +13,5 @@
+ 
+ static CACHE_DIR: LazyLock<PathBuf> =
+-    LazyLock::new(|| setup_uad_dir(&dirs::cache_dir().expect("Can't detect cache dir")));
++    LazyLock::new(|| setup_uad_dir(&dirs::cache_dir().expect("无法检测缓存目录")));
+ 
+ fn main() -> iced::Result {
+--- a/crates\uad-gui\src\theme.rs
++++ b/crates\uad-gui\src\theme.rs
+@@ -142,8 +142,8 @@
+             "{}",
+             match self {
+-                Self::Dark => "Dark",
+-                Self::Light => "Light",
++                Self::Dark => "深色",
++                Self::Light => "浅色",
+                 Self::Lupin => "Lupin",
+-                Self::Auto => "Auto (follow system theme)",
++                Self::Auto => "自动（跟随系统主题）",
+             }
+         )
+@@ -156,6 +156,6 @@
+     match theme {
+         "Lupin" => Theme::Lupin,
+-        "Dark" => Theme::Dark,
+-        "Light" => Theme::Light,
++        "深色" => Theme::Dark,
++        "浅色" => Theme::Light,
+         _ => Theme::Auto,
+     }
+@@ -211,9 +211,9 @@
+     fn name(&self) -> &str {
+         match self {
+-            Self::Dark => "Dark",
+-            Self::Light => "Light",
++            Self::Dark => "深色",
++            Self::Light => "浅色",
+             Self::Lupin => "Lupin",
+-            Self::Auto => "Auto",
+-        }
+-    }
+-}
++            Self::Auto => "自动",
++        }
++    }
++}
+--- a/crates\uad-gui\src\views\about.rs
++++ b/crates\uad-gui\src\views\about.rs
+@@ -51,14 +51,14 @@
+         let date = last_modified_date(CACHE_DIR.join(LIST_FNAME));
+         let uad_list_text =
+-            text(format!("{NAME} package list: v{}", date.format("%Y%m%d"))).width(250);
++            text(format!("{NAME} 应用清单：v{}", date.format("%Y%m%d"))).width(250);
+         let last_update_text = text(update_state.uad_list.to_string());
+-        let uad_lists_btn = button_primary("Update").on_press(Message::UpdateUadLists);
++        let uad_lists_btn = button_primary("更新").on_press(Message::UpdateUadLists);
+ 
+         #[cfg(feature = "self-update")]
+         let self_update_row = {
+-            let self_update_btn = button_primary("Update").on_press(Message::DoSelfUpdate);
++            let self_update_btn = button_primary("更新").on_press(Message::DoSelfUpdate);
+ 
+             let uad_version_text =
+-                text(format!("{NAME} version: v{}", env!("CARGO_PKG_VERSION"))).width(250);
++                text(format!("{NAME} 版本：v{}", env!("CARGO_PKG_VERSION"))).width(250);
+ 
+             let self_update_text = update_state
+@@ -69,5 +69,5 @@
+                     || {
+                         if update_state.self_update.status == SelfUpdateStatus::Done {
+-                            "(No update available)".to_string()
++                            "(无可用更新)".to_string()
+                         } else {
+                             update_state.self_update.status.to_string()
+@@ -78,5 +78,5 @@
+                             update_state.self_update.status.to_string()
+                         } else {
+-                            format!("({} available)", r.tag_name)
++                            format!("(有 {} 可用)", r.tag_name)
+                         }
+                     },
+@@ -117,5 +117,5 @@
+             Err(e) => {
+                 error!("{e}");
+-                "Couldn't fetch ADB version. Is it installed?".into()
++                "无法获取 ADB 版本，是否已安装？".into()
+                 // satisfy `match` by inferring the type of the `Ok` arm
+             }
+@@ -138,17 +138,17 @@
+ 
+         let website_btn =
+-            button_primary("GitHub page").on_press(Message::UrlPressed(PathBuf::from(
++            button_primary("GitHub 项目页").on_press(Message::UrlPressed(PathBuf::from(
+                 "https://github.com/Universal-Debloater-Alliance/universal-android-debloater",
+             )));
+ 
+-        let issue_btn = button_primary("Have an issue?")
++        let issue_btn = button_primary("遇到问题？")
+             .on_press(Message::UrlPressed(PathBuf::from(
+             "https://github.com/Universal-Debloater-Alliance/universal-android-debloater/issues",
+         )));
+ 
+-        let log_btn = button_primary("Locate the logfiles")
++        let log_btn = button_primary("定位日志文件")
+             .on_press(Message::UrlPressed(CACHE_DIR.to_path_buf()));
+ 
+-        let wiki_btn = button_primary("Wiki").on_press(Message::UrlPressed(PathBuf::from(
++        let wiki_btn = button_primary("使用文档").on_press(Message::UrlPressed(PathBuf::from(
+             "https://github.com/Universal-Debloater-Alliance/universal-android-debloater/wiki",
+         )));
+--- a/crates\uad-gui\src\views\list.rs
++++ b/crates\uad-gui\src\views\list.rs
+@@ -208,15 +208,15 @@
+         match &self.loading_state {
+             LoadingState::DownloadingList => waiting_view(
+-                &format!("Downloading latest {NAME} lists from GitHub. Please wait..."),
+-                Some(button("No internet?").on_press(Message::LoadUadList(false))),
++                &format!("正在从 GitHub 下载最新的 {NAME} 清单，请稍候…"),
++                Some(button("没有网络？").on_press(Message::LoadUadList(false))),
+                 style::Text::Default,
+             ),
+             LoadingState::FindingPhones => {
+                 if self.is_adb_satisfied {
+-                    waiting_view("Finding connected devices...", None, style::Text::Default)
++                    waiting_view("正在查找已连接的设备…", None, style::Text::Default)
+                 } else {
+                     waiting_view(
+-                        "ADB is not installed on your system, install ADB and relaunch application.",
+-                        Some(button("Read on how to get started.")
++                        "系统未安装 ADB，请安装后重新启动本程序。",
++                        Some(button("查看入门指南。")
+                     .on_press(Message::GoToUrl(PathBuf::from(
+                         "https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/wiki/Getting-started",
+@@ -227,15 +227,15 @@
+             }
+             LoadingState::LoadingPackages => waiting_view(
+-                "Pulling packages from the device. Please wait...",
++                "正在从设备读取应用列表，请稍候…",
+                 None,
+                 style::Text::Default,
+             ),
+             LoadingState::UpdatingUad => waiting_view(
+-                &format!("Updating {NAME}. Please wait..."),
++                &format!("正在更新 {NAME}，请稍候…"),
+                 None,
+                 style::Text::Default,
+             ),
+             LoadingState::RestoringDevice(device) => waiting_view(
+-                &format!("Restoring device: {device}"),
++                &format!("正在恢复设备：{device}"),
+                 None,
+                 style::Text::Default,
+@@ -243,6 +243,6 @@
+             LoadingState::Ready => self.ready_view(settings, selected_device),
+             LoadingState::FailedToUpdate => waiting_view(
+-                "Failed to download update",
+-                Some(button("Go back").on_press(Message::LoadUadList(false))),
++                "下载更新失败",
++                Some(button("返回").on_press(Message::LoadUadList(false))),
+                 style::Text::Danger,
+             ),
+@@ -251,5 +251,5 @@
+ 
+     fn control_panel(&self, selected_device: &Phone) -> Element<'_, Message, Theme, Renderer> {
+-        let search_packages = text_input("Search packages...", &self.input_value)
++        let search_packages = text_input("搜索应用…", &self.input_value)
+             .width(Length::Fill)
+             .on_input(Message::SearchInputChanged)
+@@ -266,7 +266,7 @@
+                 select_all_checkbox,
+                 if self.all_selected {
+-                    "Deselect all"
++                    "取消全选"
+                 } else {
+-                    "Select all"
++                    "全选"
+                 },
+                 tooltip::Position::Top,
+@@ -357,5 +357,5 @@
+         let review_selection = {
+             let tmp_widget = text(format!(
+-                "Review selection ({})",
++                "检查所选应用（{}）",
+                 self.selected_packages.len()
+             ));
+@@ -368,5 +368,5 @@
+ 
+         let mut export_selection = button(text(format!(
+-            "Export current selection ({})",
++            "导出当前选择（{}）",
+             self.selected_packages.len()
+         )))
+@@ -391,5 +391,5 @@
+         let unavailable = container(
+                     column![
+-                        text("ADB is not authorized to access this user!").size(20)
++                        text("ADB 未被授权访问此用户！").size(20)
+                             .style(style::Text::Danger),
+                         text("The most likely reason is that it is the user of your work profile (also called Secure Folder on Samsung devices). There's really no solution, other than completely disabling your work profile in your device settings.")
+@@ -419,9 +419,9 @@
+                 container(
+                     column![
+-                        text("Fallback Actions Performed:").style(style::Text::Default),
++                        text("已执行回退操作：").style(style::Text::Default),
+                         column(notification_texts).spacing(4),
+                         row![
+                             Space::new().width(Length::Fill).height(Length::Shrink),
+-                            button(text("Dismiss"))
++                            button(text("关闭"))
+                                 .on_press(Message::DismissFallbackNotifications)
+                                 .style(style::Button::Primary)
+@@ -480,5 +480,5 @@
+ 
+         if self.export_modal {
+-            let title = container(row![text("Success").size(24)].align_y(Alignment::Center))
++            let title = container(row![text("成功").size(24)].align_y(Alignment::Center))
+                 .width(Length::Fill)
+                 .style(style::Container::Frame)
+@@ -495,5 +495,5 @@
+             let modal_btn_row = row![
+                 Space::new().width(Length::Fill).height(Length::Shrink),
+-                button(text("Close").width(Length::Shrink))
++                button(text("关闭").width(Length::Shrink))
+                     .width(Length::Shrink)
+                     .on_press(Message::ModalHide),
+@@ -557,5 +557,5 @@
+ 
+         let title_ctn =
+-            container(row![text("Review your selection").size(24)].align_y(Alignment::Center))
++            container(row![text("检查你的选择").size(24)].align_y(Alignment::Center))
+                 .width(Length::Fill)
+                 .style(style::Container::Frame)
+@@ -571,5 +571,5 @@
+         let explaination_ctn = container(
+             row![
+-                text("The action for the selected user will be applied to all other users")
++                text("所选用户的操作将应用到其他所有用户")
+                     .style(style::Text::Danger),
+                 tooltip(
+@@ -595,7 +595,7 @@
+ 
+         let modal_btn_row = row![
+-            button(text("Cancel")).on_press(Message::ModalHide),
++            button(text("取消")).on_press(Message::ModalHide),
+             Space::new().width(Length::Fill),
+-            button(text("Apply")).on_press(Message::ModalValidate),
++            button(text("应用")).on_press(Message::ModalValidate),
+         ]
+         .padding(iced::Padding {
+@@ -655,15 +655,15 @@
+                                                     PackageState::Enabled =>
+                                                         if settings.device.disable_mode {
+-                                                            text("Disable")
++                                                            text("禁用")
+                                                                 .style(style::Text::Danger)
+                                                         } else {
+-                                                            text("Uninstall")
++                                                            text("卸载")
+                                                                 .style(style::Text::Danger)
+                                                         },
+                                                     PackageState::Disabled =>
+-                                                        text("Enable").style(style::Text::Ok),
++                                                        text("启用").style(style::Text::Ok),
+                                                     PackageState::Uninstalled =>
+-                                                        text("Restore").style(style::Text::Ok),
+-                                                    PackageState::All => text("Impossible")
++                                                        text("恢复").style(style::Text::Ok),
++                                                    PackageState::All => text("不可能")
+                                                         .style(style::Text::Danger),
+                                                 },]
+@@ -676,5 +676,5 @@
+                                 )
+                         } else {
+-                            column![text("No packages selected for this user")]
++                            column![text("该用户没有选中任何应用")]
+                                 .align_x(Alignment::Center)
+                                 .width(Length::Fill)
+@@ -741,14 +741,14 @@
+ 
+     fn filter_package_lists(&mut self) {
+-        let list_filter: UadList = self.selected_list.expect("UAD-list type must be selected");
++        let list_filter: UadList = self.selected_list.expect("必须选择清单类型");
+         let package_filter: PackageState = self
+             .selected_package_state
+-            .expect("pack-state must be selected");
++            .expect("必须选择应用状态");
+         let removal_filter: Removal = self
+             .selected_removal
+-            .expect("removal recommendation must be selected");
++            .expect("必须选择移除建议");
+ 
+         self.filtered_packages = self.phone_packages
+-            [self.selected_user.expect("User must be selected").index]
++            [self.selected_user.expect("必须选择用户").index]
+             .iter()
+             // we must filter the indices associated with pack-rows,
+@@ -796,5 +796,5 @@
+             Ok(list) => {
+                 if phone.adb_id.is_empty() {
+-                    warn!("AppsView ready but no phone found");
++                    warn!("应用视图就绪，但未找到手机");
+                 }
+                 (list, UadListState::Done)
+@@ -802,5 +802,5 @@
+             Err(local_list) => {
+                 error!(
+-                    "Error loading remote debloat list for the phone. Fallback to embedded (and outdated) list"
++                    "远程清单加载失败，已回退到内嵌清单"
+                 );
+                 (local_list, UadListState::Failed)
+@@ -844,5 +844,5 @@
+                 LoadingState::RestoringDevice(self.phone_packages[i_user][p.index].name.clone());
+         } else {
+-            self.loading_state = LoadingState::RestoringDevice("Error [TODO]".to_string());
++            self.loading_state = LoadingState::RestoringDevice("错误（未处理）".to_string());
+         }
+         Task::none()
+@@ -1117,11 +1117,11 @@
+ 
+                                 let state_description = match actual_state_opt {
+-                                    Some(PackageState::Uninstalled) => "remains uninstalled",
+-                                    Some(PackageState::Disabled) => "was disabled",
+-                                    Some(PackageState::Enabled) => "was enabled",
++                                    Some(PackageState::Uninstalled) => "保持卸载状态",
++                                    Some(PackageState::Disabled) => "已禁用",
++                                    Some(PackageState::Enabled) => "已启用",
+                                     Some(PackageState::All) => {
+-                                        "unexpected state (error determining state)"
++                                        "状态异常（无法判定）"
+                                     }
+-                                    None => "does not exist on device",
++                                    None => "设备上不存在",
+                                 };
+ 
+@@ -1129,5 +1129,5 @@
+                                     Ok(fallback_action) => (
+                                         Some(format!(
+-                                            "Package '{pkg_name}' was {} but {} instead. Fallback: {fallback_action}",
++                                            "应用 '{pkg_name}' 预期为 {}，实际为 {}。回退操作：{fallback_action}",
+                                             match wanted_state {
+                                                 PackageState::Uninstalled => "uninstalled",
+@@ -1142,5 +1142,5 @@
+                                     Err(err) => (
+                                         Some(format!(
+-                                            "Package '{pkg_name}' verification failed: {err}"
++                                            "应用 '{pkg_name}' 校验失败：{err}"
+                                         )),
+                                         current_state, // no change if fallback failed
+@@ -1171,5 +1171,5 @@
+             Err(AdbError::Generic(err)) => {
+                 // this is such a hacky solution
+-                if err.contains("Shell cannot change component state") {
++                if err.contains("Shell 无法修改组件状态") {
+                     // look for the "pm enable --user " to get the command
+                     if let Some(start_index) = err.find("pm enable --user ") {
+@@ -1267,5 +1267,5 @@
+                                                 new_state: actual_state,
+                                                 notification: Some(format!(
+-                                                    "Attempted recovery for {pkg_name}"
++                                                    "已尝试恢复 {pkg_name}"
+                                                 )),
+                                                 error_modal: None,
+@@ -1339,5 +1339,5 @@
+         match export {
+             Ok(_) => self.export_modal = true,
+-            Err(err) => error!("Failed to export current selection: {err:?}"),
++            Err(err) => error!("导出当前选择失败：{err:?}"),
+         }
+         Task::none()
+@@ -1384,5 +1384,5 @@
+ ) -> Modal<'a, Message, Theme, Renderer> {
+     let title_ctn = container(
+-        row![text("Failed to perform ADB operation").size(24)].align_y(Alignment::Center),
++        row![text("ADB 操作执行失败").size(24)].align_y(Alignment::Center),
+     )
+     .width(Length::Fill)
+@@ -1395,7 +1395,7 @@
+         button(
+             text(if copy_confirmation {
+-                "Copied!"
++                "已复制！"
+             } else {
+-                "Copy error"
++                "复制失败"
+             })
+             .width(Length::Fill)
+@@ -1410,5 +1410,5 @@
+         .style(style::Button::Primary),
+         button(
+-            text("Close")
++            text("关闭")
+                 .width(Length::Fill)
+                 .align_x(alignment::Horizontal::Center),
+@@ -1556,7 +1556,7 @@
+             row![
+                 if settings.device.disable_mode {
+-                    text("Disable").style(style::Text::Danger)
++                    text("禁用").style(style::Text::Danger)
+                 } else {
+-                    text("Uninstall").style(style::Text::Danger)
++                    text("卸载").style(style::Text::Danger)
+                 },
+                 Space::new().width(Length::Fill),
+@@ -1567,7 +1567,7 @@
+             row![
+                 if settings.device.disable_mode {
+-                    text("Enable").style(style::Text::Ok)
++                    text("启用").style(style::Text::Ok)
+                 } else {
+-                    text("Restore").style(style::Text::Ok)
++                    text("恢复").style(style::Text::Ok)
+                 },
+                 Space::new().width(Length::Fill),
+--- a/crates\uad-gui\src\views\settings.rs
++++ b/crates\uad-gui\src\views\settings.rs
+@@ -212,5 +212,5 @@
+         match result {
+             Ok(_) => {
+-                info!("[BACKUP] Backup successfully created");
++                info!("【备份】备份创建成功");
+                 self.device.backup.backups =
+                     list_available_backups(&self.general.backup_folder.join(phone.adb_id.clone()));
+@@ -218,5 +218,5 @@
+             }
+             Err(err) => {
+-                error!("[BACKUP FAILED] Backup creation failed: {err:?}");
++                error!("【备份失败】创建备份失败：{err:?}");
+             }
+         }
+@@ -242,5 +242,5 @@
+                         i_user: p.i_user,
+                         index: p.index,
+-                        removal: "RESTORE".to_string(),
++                        removal: "恢复".to_string(),
+                         before_cross_user_states: vec![],
+                     };
+@@ -260,19 +260,19 @@
+                 if restore_result.skipped_count > 0 {
+                     self.device.backup.backup_state = format!(
+-                        "Restore completed with {} packages skipped (not found on device)",
++                        "恢复完成，{} 个应用被跳过（设备上不存在）",
+                         restore_result.skipped_count
+                     );
+                 } else if restore_result.packages.is_empty() {
+                     if get_android_sdk(&phone.adb_id) == 0 {
+-                        self.device.backup.backup_state = "Device is not connected".to_string();
++                        self.device.backup.backup_state = "设备未连接".to_string();
+                     } else {
+                         self.device.backup.backup_state =
+-                            "Device state is already restored".to_string();
++                            "设备状态已是恢复后的状态".to_string();
+                     }
+                 } else {
+-                    self.device.backup.backup_state = "Restore completed successfully".to_string();
++                    self.device.backup.backup_state = "恢复完成".to_string();
+                 }
+                 info!(
+-                    "[RESTORE] Restoring backup {}",
++                    "【恢复】正在恢复备份 {}",
+                     self.device.backup.selected.as_ref().unwrap()
+                 );
+@@ -333,5 +333,5 @@
+         match result {
+             Ok(_) => self.modal = Some(PopUpModal::ExportUninstalled),
+-            Err(err) => error!("Failed to export list of uninstalled packages: {err:?}"),
++            Err(err) => error!("导出已卸载应用列表失败：{err:?}"),
+         }
+         Task::none()
+@@ -362,11 +362,11 @@
+     fn build_no_device_content(&self) -> Element<'_, Message, Theme, Renderer> {
+         column![
+-            text("Theme").size(26),
++            text("主题").size(26),
+             self.theme_container(),
+-            text("General").size(26),
++            text("常规").size(26),
+             self.general_container(),
+-            text("Current device").size(26),
++            text("当前设备").size(26),
+             Self::no_device_container(),
+-            text("Backup / Restore").size(26),
++            text("备份 / 恢复").size(26),
+             Self::no_device_container(),
+         ]
+@@ -382,12 +382,12 @@
+     ) -> Element<'_, Message, Theme, Renderer> {
+         column![
+-            text("Theme").size(26),
++            text("主题").size(26),
+             self.theme_container(),
+-            text("General").size(26),
++            text("常规").size(26),
+             self.general_container(),
+-            text("Current device").size(26),
++            text("当前设备").size(26),
+             Self::warning_container(phone),
+             self.device_specific_container(phone),
+-            text("Backup / Restore").size(26),
++            text("备份 / 恢复").size(26),
+             self.backup_restore_container(phone, apps_view),
+         ]
+@@ -422,5 +422,5 @@
+     fn general_container(&self) -> Element<'_, Message, Theme, Renderer> {
+         let expert_mode_checkbox = checkbox(self.general.expert_mode)
+-            .label("Allow to uninstall packages marked as \"unsafe\" (I KNOW WHAT I AM DOING)")
++            .label("允许卸载标记为“不安全”的应用（我清楚自己在做什么）")
+             .on_toggle(Message::ExpertMode)
+             .size(20)
+@@ -428,8 +428,8 @@
+ 
+         let expert_mode_descr =
+-            text("Most unsafe packages are known to bootloop the device if removed.")
++            text("多数“不安全”级应用被移除后可能导致设备无法开机。")
+                 .style(style::Text::Commentary);
+ 
+-        let choose_backup_descr = text("Note: If you have previous backups, you will need to transfer them manually to newly changed backup folder to be able to use Restore functionality")
++        let choose_backup_descr = text("提示：如果之前已有备份，更换文件夹后需要手动把旧备份迁移过去，恢复功能才能识别。")
+             .style(style::Text::Commentary);
+ 
+@@ -441,7 +441,7 @@
+         let choose_backup_row = row![
+             choose_backup_btn,
+-            "Choose backup folder",
++            "选择备份文件夹",
+             Space::new().width(Length::Fill).height(Length::Shrink),
+-            "Current folder: ",
++            "当前文件夹：",
+             text(self.general.backup_folder.to_string_lossy())
+         ]
+@@ -468,5 +468,5 @@
+         container(
+             row![
+-                text("The following settings only affect the currently selected device:")
++                text("以下设置仅影响当前选中的设备：")
+                     .style(style::Text::Danger),
+                 text(phone.model.clone()),
+@@ -484,5 +484,5 @@
+     fn device_specific_container(&self, phone: &Phone) -> Element<'_, Message, Theme, Renderer> {
+         let multi_user_mode_descr = row![
+-            text("This will not affect the following protected work profile users: ")
++            text("以下受保护的工作资料用户不受影响：")
+                 .style(style::Text::Commentary),
+             text(
+@@ -499,5 +499,5 @@
+ 
+         let multi_user_mode_checkbox = checkbox(self.device.multi_user_mode)
+-            .label("Affect all the users of the device (not only the selected user)")
++            .label("影响设备上的所有用户（不仅是当前用户）")
+             .on_toggle(Message::MultiUserMode)
+             .size(20)
+@@ -511,8 +511,8 @@
+ 
+         let disable_mode_descr =
+-            text("In many cases, it's better to disable a package instead of uninstalling it")
++            text("多数情况下，禁用应用比卸载更稳妥")
+                 .style(style::Text::Commentary);
+ 
+-        let unavailable_btn = button(text("Unavailable").size(14))
++        let unavailable_btn = button(text("不可用").size(14))
+             .on_press(Message::UrlPressed(PathBuf::from(
+                 "https://github.com/Universal-Debloater-Alliance/universal-android-debloater/wiki/FAQ#\
+@@ -523,5 +523,5 @@
+ 
+         let disable_mode_checkbox = checkbox(self.device.disable_mode)
+-            .label("Clear and disable packages instead of uninstalling them")
++            .label("清除数据并禁用应用，而不是卸载")
+             .on_toggle(Message::DisableMode)
+             .size(20)
+@@ -571,5 +571,5 @@
+         .padding(6);
+ 
+-        let backup_btn = button_primary(text("Backup").align_x(alignment::Horizontal::Center))
++        let backup_btn = button_primary(text("备份").align_x(alignment::Horizontal::Center))
+             .on_press(Message::BackupDevice)
+             .width(77);
+@@ -577,5 +577,5 @@
+         let restore_btn = |enabled| {
+             if enabled {
+-                button(text("Restore").align_x(alignment::Horizontal::Center))
++                button(text("恢复").align_x(alignment::Horizontal::Center))
+                     .padding([5, 10])
+                     .on_press(Message::RestoreDevice)
+@@ -583,5 +583,5 @@
+             } else {
+                 button(
+-                    text("No backup")
++                    text("无备份")
+                         .align_x(alignment::Horizontal::Center)
+                         .align_y(alignment::Vertical::Center),
+@@ -593,16 +593,16 @@
+ 
+         let locate_backup_btn = if self.device.backup.backups.is_empty() {
+-            button_primary("Open backup directory")
++            button_primary("打开备份目录")
+         } else {
+-            button_primary("Open backup directory").on_press(Message::UrlPressed(
++            button_primary("打开备份目录").on_press(Message::UrlPressed(
+                 self.general.backup_folder.join(phone.adb_id.clone()),
+             ))
+         };
+ 
+-        let export_btn = button_primary("Export").on_press(Message::ExportPackages);
++        let export_btn = button_primary("导出").on_press(Message::ExportPackages);
+ 
+         let backup_row = row![
+             backup_btn,
+-            "Backup the current state of the phone",
++            "备份手机当前状态",
+             Space::new().width(Length::Fill).height(Length::Shrink),
+             locate_backup_btn,
+@@ -616,5 +616,5 @@
+             row![
+                 restore_btn(true),
+-                "Restore the state of the device",
++                "恢复设备状态",
+                 Space::new().width(Length::Fill).height(Length::Shrink),
+                 text(self.device.backup.backup_state.clone()).style(style::Text::Danger),
+@@ -627,8 +627,8 @@
+         let export_row = row![
+             export_btn,
+-            "Export uninstalled packages with their description",
++            "导出已卸载应用及其说明",
+             Space::new().width(Length::Fill).height(Length::Shrink),
+             text(format!(
+-                "Selected: user {}",
++                "当前用户：{}",
+                 apps_view.selected_user.unwrap_or_default().id
+             )),
+@@ -646,5 +646,5 @@
+ 
+     fn no_device_container() -> Element<'static, Message, Theme, Renderer> {
+-        container(text("No device detected").style(style::Text::Danger))
++        container(text("未检测到设备").style(style::Text::Danger))
+             .padding(10)
+             .width(Length::Fill)
+@@ -656,5 +656,5 @@
+         content: Element<'a, Message, Theme, Renderer>,
+     ) -> Element<'a, Message, Theme, Renderer> {
+-        let title = container(row![text("Success").size(24)].align_y(Alignment::Center))
++        let title = container(row![text("成功").size(24)].align_y(Alignment::Center))
+             .width(Length::Fill)
+             .style(style::Container::Frame)
+@@ -677,5 +677,5 @@
+         let modal_btn_row = row![
+             Space::new().width(Length::Fill).height(Length::Shrink),
+-            button(text("Close").width(Length::Shrink))
++            button(text("关闭").width(Length::Shrink))
+                 .width(Length::Shrink)
+                 .on_press(Message::ModalHide),
+--- a/crates\uad-gui\src\widgets\navigation_menu.rs
++++ b/crates\uad-gui\src\widgets\navigation_menu.rs
+@@ -34,5 +34,5 @@
+     let apps_refresh_tooltip = tooltip(
+         apps_refresh_btn,
+-        "Refresh apps (Ctrl+Shift+5)",
++        "刷新应用 (Ctrl+Shift+5)",
+         tooltip::Position::Bottom,
+     )
+@@ -40,9 +40,9 @@
+     .gap(4);
+ 
+-    let reboot_btn = button_primary("Reboot").on_press(Message::RebootButtonPressed);
++    let reboot_btn = button_primary("重启设备").on_press(Message::RebootButtonPressed);
+ 
+     let reboot_btn = tooltip(
+         reboot_btn,
+-        "Reboot device (Ctrl+Shift+R)",
++        "重启设备 (Ctrl+Shift+R)",
+         tooltip::Position::Bottom,
+     )
+@@ -52,12 +52,12 @@
+     let uad_version_text = if let Some(r) = &self_update_state.latest_release {
+         match self_update_state.status {
+-            SelfUpdateStatus::Failed => text(format!("Failed to update to {}", r.tag_name)),
++            SelfUpdateStatus::Failed => text(format!("更新到 {} 失败", r.tag_name)),
+             SelfUpdateStatus::Checking => text(SelfUpdateStatus::Checking.to_string()),
+             SelfUpdateStatus::Done => text(format!(
+-                "Update available: {} -> {}",
++                "发现新版本：{} → {}",
+                 env!("CARGO_PKG_VERSION"),
+                 r.tag_name
+             )),
+-            SelfUpdateStatus::Updating => text("Updating please wait..."),
++            SelfUpdateStatus::Updating => text("正在更新，请稍候…"),
+         }
+     } else {
+@@ -66,5 +66,5 @@
+ 
+     let update_btn = if self_update_state.latest_release.is_some() {
+-        button("Update")
++        button("更新")
+             .on_press(Message::AboutAction(AboutMessage::DoSelfUpdate))
+             .padding([5, 10])
+@@ -74,5 +74,5 @@
+     };
+ 
+-    let apps_btn = button_primary("Apps").on_press(Message::AppsPress);
++    let apps_btn = button_primary("应用").on_press(Message::AppsPress);
+ 
+     let apps_btn = tooltip(apps_btn, "(Ctrl+Shift+A)", tooltip::Position::Bottom)
+@@ -80,5 +80,5 @@
+         .gap(4);
+ 
+-    let about_btn = button_primary("About").on_press(Message::AboutPressed);
++    let about_btn = button_primary("关于").on_press(Message::AboutPressed);
+ 
+     let about_btn = tooltip(about_btn, "(Ctrl+Shift+I)", tooltip::Position::Bottom)
+@@ -99,6 +99,6 @@
+ 
+     let device_list_text = match apps_view.loading_state {
+-        ListLoadingState::FindingPhones => text("Finding connected devices..."),
+-        _ => text("No devices/emulators found"),
++        ListLoadingState::FindingPhones => text("正在查找已连接的设备…"),
++        _ => text("未找到设备或模拟器"),
+     };
+ 
+--- a/crates\uad-gui\src\widgets\package_row.rs
++++ b/crates\uad-gui\src\widgets\package_row.rs
+@@ -73,22 +73,22 @@
+             PackageState::Enabled => {
+                 action_text = if settings.device.disable_mode {
+-                    "Disable"
++                    "禁用"
+                 } else {
+-                    "Uninstall"
++                    "卸载"
+                 };
+                 button_style = style::Button::UninstallPackage;
+             }
+             PackageState::Disabled => {
+-                action_text = "Enable";
++                action_text = "启用";
+                 button_style = style::Button::RestorePackage;
+             }
+             PackageState::Uninstalled => {
+-                action_text = "Restore";
++                action_text = "恢复";
+                 button_style = style::Button::RestorePackage;
+             }
+             PackageState::All => {
+-                action_text = "Error";
++                action_text = "错误";
+                 button_style = style::Button::RestorePackage;
+-                warn!("Incredible! Something impossible happened!");
++                warn!("不可能：出现了无法预期的状态");
+             }
+         }
